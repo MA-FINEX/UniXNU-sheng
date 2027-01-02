@@ -79,11 +79,11 @@ static void header(Block &h,unsigned current,unsigned alt,unsigned entries,uint3
   h[56]=9;le64(h.data()+72,entries);ss_put_le32(h.data()+80,128);ss_put_le32(h.data()+84,128);
   ss_put_le32(h.data()+88,crc);ss_put_le32(h.data()+16,ss_crc32(h.data(),92,true));
 }
-static void setup(unsigned lun=4) {
+static void setup(unsigned lun=4,uint8_t aAttr=0x7f,uint8_t bAttr=0x02) {
   present.fill(false);present[lun]=true;writes.clear();faultAt=corruptAt=0;shortCapacity=false;
   disks={};gHost.ready=true;gHost.poisoned=false;gHostPanic=false;
   std::array<uint8_t,4*B> array{};
-  entry(array.data(),"boot_a",10,19,1,0x7f);entry(array.data()+128,"boot_b",30,39,2,0x02);
+  entry(array.data(),"boot_a",10,19,1,aAttr);entry(array.data()+128,"boot_b",30,39,2,bAttr);
   const uint32_t crc=ss_crc32(array.data(),array.size());
   for(unsigned i=0;i<4;++i) {
     memcpy(disks[lun][2+i].data(),array.data()+i*B,B);
@@ -98,6 +98,9 @@ static bool valid(unsigned h,unsigned e,unsigned lun=4) {
   return ss_crc32(entries.data(),ec*es)==crc;
 }
 int main() {
+  setup(4,0x7f,0x82);assert(native_ufs_set_active_slot(1)==-20&&writes.empty());
+  setup(4,0xff,0x02);assert(native_ufs_set_active_slot(1)==-20&&writes.empty());
+  puts("PASS unbootable target or fallback blocked without writes");
   setup();assert(native_ufs_set_active_slot(1)==0);
   assert((writes==std::vector<unsigned>{95,96,97,98,99,2,3,4,5,1}));
   assert(valid(1,2)&&valid(99,95));assert(disks[4][2][54]==0x42 && disks[4][2][128+54]==0x3f);

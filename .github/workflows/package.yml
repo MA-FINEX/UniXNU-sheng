@@ -10,7 +10,56 @@ concurrency:
 
 
 jobs:
+  regression:
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 114d5fa7cfd0a8108a5c40e95dea0fd6c6aa1197
+          persist-credentials: false
+          path: core
+          sparse-checkout: scripts/unixnu
+      - name: Compile and run in-memory slot tests
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -Wall -Wextra -Werror package/tests/slot_switch_host.cpp -o "$RUNNER_TEMP/test"
+          "$RUNNER_TEMP/test"
+          c++ -std=c++17 -fsanitize=address,undefined -fno-sanitize-recover=all package/tests/slot_switch_host.cpp -o "$RUNNER_TEMP/san"
+          "$RUNNER_TEMP/san"
+      - name: Reproduce kernel identity mismatch with synthetic identifiers only
+        run: |
+          python3 - <<'PY'
+          import ast, pathlib, re, tempfile, uuid, types
+          src = pathlib.Path('core/scripts/unixnu/runtime.py').read_text()
+          fn, = [x for x in ast.parse(src).body if isinstance(x, ast.FunctionDef) and x.name=='bind_seed']
+          class Error(Exception): pass
+          def seed_uuid(tree, seed): return seed
+          exec(compile(ast.Module(body=[fn],type_ignores=[]),'runtime.py','exec'))
+          with tempfile.TemporaryDirectory() as td:
+              p = pathlib.Path(td)/'config'
+              key = 'XNU_OWNER_DATA_VOLUME_UUID'
+              old, fresh = str(uuid.uuid4()), str(uuid.uuid4())
+              original = f'CONFIG_{key}="{old}"\n'
+              p.write_text(original)
+              ctx = types.SimpleNamespace(tree=None, config_path=p, need_config=lambda:{key:p.read_text().split('"')[1]})
+              assert bind_seed(ctx,old)==old
+              try: bind_seed(ctx,fresh)
+              except Error: pass
+              else: raise RuntimeError('mismatch accepted without rebuild')
+              assert p.read_text()==original
+              assert bind_seed(ctx,fresh,kernel_build=True)==fresh
+              assert ctx.need_config()[key]==fresh
+              print('PASS matched seed retains identity, new seed changes compiled UUID during rebuild')
+          PY
+          echo 'Host tests only. No device image. Installation backup excluded.' >> "$GITHUB_STEP_SUMMARY"
   package:
+    needs: regression
+    # No approved installation inputs. Never substitute synthetic Data for an upgrade.
+    if: ${{ false }}
     runs-on: macos-26-intel
     timeout-minutes: 360
     env:
@@ -420,7 +469,7 @@ jobs:
           UNIXNU_LAB_PASSWORD: ""
           UNIXNU_DATA_GIB: ""
           GITHUB_TOKEN: ${{ github.token }}
-          INIT_DATA: "true"
+          INIT_DATA: "false"
           OS_PROFILE: macos
           PAGE_SIZE: ${{ steps.refs.outputs.effective_page }}
           RAM_TARGET: 8gb
@@ -475,13 +524,3 @@ jobs:
             shasum -a 256 "$f" >> SHA256SUMS
           done
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: experimental-sheng-macos-16k-8gb-synthetic-no-device-use
-          retention-days: 1
-          if-no-files-found: error
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/boot/boot*.img
-            ${{ steps.refs.outputs.work_dir }}/payload/payload.img
-            ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
-            ${{ steps.refs.outputs.work_dir }}/SHA256SUMS

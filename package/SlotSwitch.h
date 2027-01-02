@@ -162,6 +162,9 @@ static int ss_set_active_slot(int targetSlot, unsigned mask, CapacityFn capacity
   // Retain the existing Qualcomm A/B attribute policy, but modify only byte 54
   // in each of the two validated entries. Preserve each copy's padding.
   const uint8_t aOld=entries[idxA*es+54], bOld=entries[idxB*es+54];
+  // Never turn a slot marked unbootable into a selectable target or
+  // silently rewrite the fallback's failed-boot state.
+  if ((aOld|bOld)&0x80u) return -20;
   const uint8_t aNew=uint8_t((aOld&0x40u)|0x02u), bNew=uint8_t((bOld&0x40u)|0x3fu);
   if (aOld==aNew && bOld==bNew) return 0;
   entries[idxA*es+54]=backupEntries[idxA*es+54]=aNew;
