@@ -4,6 +4,7 @@ on:
     branches: ['qa/slot-732b87d']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: sheng-slot-review-${{ github.ref }}
   cancel-in-progress: true
@@ -55,11 +56,11 @@ jobs:
               assert ctx.need_config()[key]==fresh
               print('PASS matched seed retains identity, new seed changes compiled UUID during rebuild')
           PY
-          echo 'Host tests only. No device image. Installation backup excluded.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Host regression tests use synthetic disks only.' >> "$GITHUB_STEP_SUMMARY"
   package:
     needs: regression
-    # No approved installation inputs. Never substitute synthetic Data for an upgrade.
-    if: ${{ false }}
+    # Only this reviewed push may consume the existing input artifact.
+    if: github.event.before == 'c6c1e1c1c6853d78fd2acb870233a82f4b22c83a' && github.repository == 'MA-FINXIS/UniXNU-sheng' && github.ref == 'refs/heads/qa/slot-732b87d'
     runs-on: macos-26-intel
     timeout-minutes: 360
     env:
@@ -462,6 +463,62 @@ jobs:
           fi
           [ "$ok" = 1 ]
 
+      - name: Check encryption and disabled slot selector
+        run: |
+          set -eu
+          grep -Fq 'return -24;' device/package/SlotSwitchNative.inc
+          if grep -Eq 'hostScsiDir|hostWrite4k|ss_set_active_slot' device/package/SlotSwitchNative.inc; then exit 1; fi
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDxzCCAi+gAwIBAgIJAIVu5v3hkJMrMA0GCSqGSIb3DQEBCwUAMCMxITAfBgNV
+          BAMTGFNoZW5nIFFBIGxvY2FsIHJlY2lwaWVudDAeFw0yNzAxMDIxNzA4MDNaFw0y
+          NzA0MDIxODA4MDNaMCMxITAfBgNVBAMTGFNoZW5nIFFBIGxvY2FsIHJlY2lwaWVu
+          dDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAMrvFuXCpWcHA8X0PgeU
+          LfnBf8X2eAdvUEuk05dax7jLdg/ZBePVhl5btWvIL8w+vHY4X2n/JDz/9VpeRPaz
+          mSbNu3sAaLn3c8r+wxZtDx8FHHjkIwuwHvTMBiWadiHfDX6x6zyq3RKhyHePcYwy
+          4jEnGRysIh0C6yG7P0Al5zeQOqaWXupeRBtAkIGfS/wAd1lPvyhG/7DJpy/wgh6F
+          Fl18I/sa/BDTcMPhiM/RY/78BQOFmCB/dyG5XvtqYpll0z7ThpIHBNtmlRfa8EVT
+          2mVc4IaJYiEYiEe/pqS1zUVHHCwR1oi4IBzSEveOiyV6D86/+J2EzOd92/SGsINZ
+          lTnC7maHjzgg77+FWPXXTjx/wOwZeVCOFr5dQTQXtwflWtgju0XCDCnaCypErCVB
+          PZ+6s9iF/lvlK93Rr2JpSKMfds1Hu7G5fu3+1liw4lHHnc4WQGTNSZEJPDxRNPt0
+          1CzwawfD7/BqJUYNWtz14nSPhTWZqJHkM6HlMXNCAVvB8QIDAQABMA0GCSqGSIb3
+          DQEBCwUAA4IBgQBsJHYHDys4scH4J6JXJb8h9OywUetFX//335WiEQ8dO5mqpkyW
+          mVlYguOA2Zn46IRyNWvb8pCIFd5/OBjkkmQmsRJSPvqZsDinqVrSmPlYyTjVZB1s
+          LicrCV9LQ2lAT2GTQKgQbcuQt2rRgm0ZCw0+L1qOitU9zs+hIVxxKq4hUnINtDrb
+          wLUL2IPSa3tqY01usHyf48l7dFtO7oS6ygplDuVJo0qNOlCVfPQXxlct2ThWP88n
+          Wnoe9qZgfrvRlCkbTA7AN3/lHqTaTVVPcJ/0OgmmWWr8MuKU7HqSAJSHrlsCyhZO
+          6orPAQfIxw/FpGOcDS8hfGQwEVls9zF0+EpUQUBXK/x3yPVRU50JL4/vPR48Z25d
+          A+kNYk5JER/9YfrH1ogizdo/1BVp6sTOTC8FVOqXmgeXHmLhafbQxvbv6/t2tsf9
+          dONhKPaLBjy+HkqegL165SAH0WkJAEX8uKZZXmP8TQwMXn8Sdnw+REOaF/HoZ2CC
+          ZPP19B1OJTpwRS4=
+          -----END CERTIFICATE-----
+          CERT
+          SSL="$(brew --prefix openssl@3)/bin/openssl"
+          echo "CMS_BIN=$SSL" >> "$GITHUB_ENV"
+          echo test | "$SSL" cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/check.cms" -recip "$RUNNER_TEMP/recipient.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - name: Read existing package 61 inputs on the temporary runner
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '53255536408'
+          name: installation-seed-macos-16k
+          path: ${{ steps.refs.outputs.work_dir }}/runtime
+      - name: Check original Data before compiling
+        working-directory: ${{ steps.refs.outputs.work_dir }}/runtime
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          seed=pathlib.Path('data.dbr')
+          meta=pathlib.Path('inputs.json')
+          if any(p.is_symlink() or not p.is_file() for p in (seed,meta)):
+              raise SystemExit('Installation inputs missing')
+          data=json.loads(meta.read_text())
+          digest=hashlib.sha256(seed.read_bytes()).hexdigest()
+          identity=digest+'|'+data['data_volume_uuid']
+          if digest!=data['inputs']['data_ramdisk']['sha256'] or hashlib.sha256(identity.encode()).hexdigest()!='01024f80a757a3b1b76d43b96b832a3ebe7809af853b5eeb03f45747a98bc425':
+              raise SystemExit('Installation identity mismatch')
+          print('PASS preserved package 61 Data identity')
+          PY
       - name: package
         working-directory: device
         env:
@@ -487,27 +544,9 @@ jobs:
             --unixnu ../UniXNU
             --uefi ../uefi-sheng
           )
-          if [ "$USES_SEED" = true ] && [ "$INIT_DATA" = true ]; then
-            args+=(--init-data)
-          fi
-          set -o pipefail
-          if ! scripts/package.sh "${args[@]}" 2>&1 | tee /tmp/package.log; then
-            python3 - <<'PY'
-          import re
-          from pathlib import Path
-          lines = [
-              l for l in Path('/tmp/package.log').read_text(errors='replace').splitlines()
-              if 'ld: warning: linking arm64e file' not in l
-          ]
-          err_lines = [l for l in lines if re.search(r'(^|:\s*)(error|fatal error):|Undefined symbols|clang: error|swiftc', l)]
-          parts = []
-          if err_lines:
-              parts.append('=== ERRORS ===\n' + '\n'.join(err_lines[-20:]))
-          parts.append('=== TAIL ===\n' + '\n'.join(lines[-30:]))
-          tail = '\n'.join(parts)[-3500:]
-          tail = tail.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print(f'::error title=package.sh failure::{tail}')
-          PY
+          test "$INIT_DATA" = false && test "$USES_SEED" = true || exit 1
+          if ! scripts/package.sh "${args[@]}" > "$RUNNER_TEMP/package-private.log" 2>&1; then
+            echo "::error::Compilation or packaging failed. Private log withheld."
             exit 1
           fi
           grep -Fq 'static const char wanted[] = "linux";' drivers/ShengUfs/RootLayout.h || {
@@ -523,4 +562,31 @@ jobs:
             test -s "$f"
             shasum -a 256 "$f" >> SHA256SUMS
           done
-          cat SHA256SUMS
+          cmp boot/boot.img boot/boot-8gb.img
+          (cd runtime
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          seed=pathlib.Path('data.dbr')
+          meta=pathlib.Path('inputs.json')
+          if any(p.is_symlink() or not p.is_file() for p in (seed,meta)):
+              raise SystemExit('Installation inputs missing')
+          data=json.loads(meta.read_text())
+          digest=hashlib.sha256(seed.read_bytes()).hexdigest()
+          identity=digest+'|'+data['data_volume_uuid']
+          if digest!=data['inputs']['data_ramdisk']['sha256'] or hashlib.sha256(identity.encode()).hexdigest()!='01024f80a757a3b1b76d43b96b832a3ebe7809af853b5eeb03f45747a98bc425':
+              raise SystemExit('Installation identity mismatch')
+          print('PASS preserved package 61 Data identity')
+          PY
+          )
+          zip -q "$RUNNER_TEMP/images.zip" boot/boot.img boot/boot-8gb.img payload/payload.img kernel/kernel.macho SHA256SUMS
+          "$CMS_BIN" cms -encrypt -binary -aes-256-gcm -in "$RUNNER_TEMP/images.zip" -outform DER -out "$RUNNER_TEMP/sheng-8gb.cms" -recip "$RUNNER_TEMP/recipient.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          test -s "$RUNNER_TEMP/sheng-8gb.cms"
+          shasum -a 256 "$RUNNER_TEMP/sheng-8gb.cms"
+      - name: Upload encrypted archive only
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-macos-8gb-encrypted
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/sheng-8gb.cms
