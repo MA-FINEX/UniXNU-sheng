@@ -24,8 +24,8 @@ jobs:
       - name: resolve refs and build paths
         id: refs
         env:
-          INPUT_UNIXNU_REF: ""
-          INPUT_NATIVEMETAL_REF: ""
+          INPUT_UNIXNU_REF: "114d5fa7cfd0a8108a5c40e95dea0fd6c6aa1197"
+          INPUT_NATIVEMETAL_REF: "2ff51c48d99817a3ae586108388e8a3af4cd219b"
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           OS_INPUT: macos
@@ -423,7 +423,7 @@ jobs:
           INIT_DATA: "true"
           OS_PROFILE: macos
           PAGE_SIZE: ${{ steps.refs.outputs.effective_page }}
-          RAM_TARGET: all
+          RAM_TARGET: 8gb
           USES_SEED: ${{ steps.refs.outputs.uses_seed }}
         run: |
           if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
@@ -470,14 +470,14 @@ jobs:
         working-directory: ${{ steps.refs.outputs.work_dir }}
         run: |
           set -euo pipefail
-          for f in boot/boot-{8,12,16}gb.img payload/payload.img kernel/kernel.macho; do
+          for f in boot/boot.img boot/boot-8gb.img payload/payload.img kernel/kernel.macho; do
             test -s "$f"
             shasum -a 256 "$f" >> SHA256SUMS
           done
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: experimental-sheng-macos-16k-no-device-use
+          name: experimental-sheng-macos-16k-8gb-synthetic-no-device-use
           retention-days: 1
           if-no-files-found: error
           path: |
