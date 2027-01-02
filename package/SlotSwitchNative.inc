@@ -90,5 +90,9 @@ extern "C" int native_ufs_set_active_slot(int slot) {
     }
     return true;
   };
-  return ss_set_active_slot(slot,mask,capacity,rd,wr);
+  const int rcSlot=ss_set_active_slot(slot,mask,capacity,rd,wr);
+  if (rcSlot==-21) IOLog("Slot selection refused: nonempty LUN has invalid primary GPT\n");
+  if (rcSlot==-22) IOLog("Slot selection refused: cannot verify blank LUN within scan limit\n");
+  if (rcSlot==-23) IOLog("Slot selection refused: incomplete blank LUN read\n");
+  return rcSlot;
 }

@@ -106,7 +106,20 @@ static int ss_set_active_slot(int targetSlot, unsigned mask, CapacityFn capacity
     if (!capacity4k(lun,&capacityLast) || !read4k(lun,1,1,scanHdr)) return -19;
     uint32_t shs=0, sec=0, ses=0, scrc=0;
     uint64_t salt=0, sent=0;
-    if (!ss_header_ok(scanHdr, &shs, &salt, &sent, &sec, &ses, &scrc)) return -19;
+    if (!ss_header_ok(scanHdr, &shs, &salt, &sent, &sec, &ses, &scrc)) {
+      // Missing GPT is not evidence of an unused LUN. Only skip a fully
+      // readable, all-zero device. Bound the extra scan to 1 MiB per LUN.
+      for (unsigned j=0; j<4096; ++j) if (scanHdr[j]) return -21;
+      if (capacityLast < 1 || capacityLast >= 256) return -22;
+      for (uint64_t start=0; start<=capacityLast; ) {
+        const uint64_t left=capacityLast-start+1;
+        const uint32_t n=left>4 ? 4u : uint32_t(left);
+        if (!read4k(lun,start,n,scanEntries)) return -23;
+        for (uint32_t j=0; j<n*4096u; ++j) if (scanEntries[j]) return -21;
+        start+=n;
+      }
+      continue;
+    }
     const uint32_t bytes = sec * ses, blocks = (bytes + 4095u) / 4096u;
     const uint64_t first = ss_le64(scanHdr + 40), last = ss_le64(scanHdr + 48);
     if (ss_le64(scanHdr + 24) != 1 || salt != capacityLast || salt > 0xffffffffULL ||

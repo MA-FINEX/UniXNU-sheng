@@ -26,7 +26,9 @@ static UfsSlot hostSlotTake(bool *pooled) { *pooled=true; return {staging.data()
 static void hostSlotGive(const UfsSlot&,bool) {}
 static void IOLog(const char *,...) {}
 static void putBe(uint8_t *p,uint32_t x) { for (unsigned i=0;i<4;++i) p[i]=uint8_t(x>>(24-i*8)); }
+static bool failMiddle=false, oversized=false;
 static IOReturn hostRead4k(uint8_t lun,uint64_t lba,uint32_t n,void *out) {
+  if (failMiddle && lun==5 && lba<=50 && lba+n>50) return kIOReturnBadArgument;
   if (!present[lun] || lba+n>N || (unreadable && lun==5)) return kIOReturnBadArgument;
   for(unsigned i=0;i<n;++i) memcpy(static_cast<uint8_t*>(out)+B*i,disks[lun][lba+i].data(),B);
   return 0;
@@ -50,7 +52,7 @@ static IOReturn hostScsiDir(const UfsSlot &s,uint8_t lun,const uint8_t *cdb,unsi
   if(!present[lun]) return kIOReturnBadArgument;
   if(cdb[0]==0x25) {
     assert(dir==2 && bytes==8);
-    putBe(s.data,N-1-(shortCapacity?1:0)); putBe(s.data+4,B);
+    putBe(s.data,(oversized && lun==5) ? 256u : N-1-(shortCapacity?1:0)); putBe(s.data+4,B);
     return 0;
   }
   assert(cdb[0]==0x2a && cdb[1]==8 && dir==1 && bytes==B && cdb[7]==0 && cdb[8]==1);
@@ -98,6 +100,24 @@ static bool valid(unsigned h,unsigned e,unsigned lun=4) {
   return ss_crc32(entries.data(),ec*es)==crc;
 }
 int main() {
+  for(unsigned extra=1;extra<=5;extra+=4) {
+    setup();present[extra]=true;
+    assert(native_ufs_set_active_slot(1)==0 && writes.size()==10);
+    assert(valid(1,2) && valid(99,95) && disks[4][2][182]==0x3f);
+    for(unsigned i=0;i<N;++i) assert(disks[extra][i]==Block{});
+  }
+  puts("PASS blank LUN 1 or 5 with boot LUN 4, no changes to blank media");
+  for(unsigned pos=0;pos<N;++pos) {
+    setup();present[5]=true;disks[5][pos][B-1]=1;
+    assert(native_ufs_set_active_slot(1)==-21 && writes.empty());
+  }
+  setup();present[5]=true;disks[5]=disks[4];disks[5][1]=Block{};
+  assert(native_ufs_set_active_slot(1)==-21 && writes.empty());
+  setup();present[5]=true;failMiddle=true;
+  assert(native_ufs_set_active_slot(1)==-23 && writes.empty());failMiddle=false;
+  setup();present[5]=true;oversized=true;
+  assert(native_ufs_set_active_slot(1)==-22 && writes.empty());oversized=false;
+  puts("PASS all 100 nonzero positions, lost primary, read failure and scan limit refused before writes");
   setup(4,0x7f,0x82);assert(native_ufs_set_active_slot(1)==-20&&writes.empty());
   setup(4,0xff,0x02);assert(native_ufs_set_active_slot(1)==-20&&writes.empty());
   puts("PASS unbootable target or fallback blocked without writes");
